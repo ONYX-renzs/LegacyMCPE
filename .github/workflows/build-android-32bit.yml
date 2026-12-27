@@ -90,26 +90,91 @@ jobs:
           EOF
           python3 translate.py
 
-      - name: Add crash log copier
+      - name: Add log download menu
         run: |
           cat > addlog.py <<'EOF'
           import re
-          f = "android-launcher/android/src/com/minecraft/console/MainActivity.java"
-          s = open(f, encoding="utf-8").read()
-          code = """
+          base = "android-launcher/android/src/com/minecraft/console/"
+          def add(name, code):
+              s = open(base + name, encoding="utf-8").read()
+              s, n = re.subn(r"super\.onCreate\(\s*\w+\s*\);", lambda m: m.group(0) + code, s, count=1)
+              assert n == 1, "onCreate not found in " + name
+              open(base + name, "w", encoding="utf-8").write(s)
+
+          # The game records its own log to a file while it runs
+          add("MainActivity2.java", """
                   try {
-                      Process p = Runtime.getRuntime().exec("logcat -d -t 400");
-                      java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()));
-                      StringBuilder b = new StringBuilder();
-                      for (String line; (line = r.readLine()) != null; ) b.append(line).append((char) 10);
-                      r.close();
-                      ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                          .setPrimaryClip(android.content.ClipData.newPlainText("log", b.toString()));
-                      android.widget.Toast.makeText(this, "Log copied", android.widget.Toast.LENGTH_LONG).show();
+                      java.io.File log = new java.io.File(getFilesDir(), "game.log");
+                      log.delete();
+                      Runtime.getRuntime().exec(new String[] {"logcat", "-f", log.getPath()});
                   } catch (Exception ignored) {}
+          """)
+
+          # Before starting the game, offer to save the last log as a ZIP
+          f = base + "MainActivity.java"
+          s = open(f, encoding="utf-8").read()
+          menu = """
+              private boolean logAsked = false;
+
+              private void saveLogZip() {
+                  try {
+                      String name = "MCPL-log-" + System.currentTimeMillis() + ".zip";
+                      java.io.OutputStream out;
+                      if (android.os.Build.VERSION.SDK_INT >= 29) {
+                          android.content.ContentValues v = new android.content.ContentValues();
+                          v.put("_display_name", name);
+                          v.put("mime_type", "application/zip");
+                          out = getContentResolver().openOutputStream(getContentResolver().insert(
+                              android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v));
+                      } else {
+                          out = new java.io.FileOutputStream(new java.io.File(
+                              android.os.Environment.getExternalStoragePublicDirectory(
+                                  android.os.Environment.DIRECTORY_DOWNLOADS), name));
+                      }
+                      java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out);
+                      zip.putNextEntry(new java.util.zip.ZipEntry("game.log"));
+                      java.io.InputStream in = new java.io.FileInputStream(
+                          new java.io.File(getFilesDir(), "game.log"));
+                      byte[] buf = new byte[8192];
+                      for (int n; (n = in.read(buf)) > 0; ) zip.write(buf, 0, n);
+                      in.close();
+                      zip.close();
+                      android.widget.Toast.makeText(this, "Saved to Downloads: " + name,
+                          android.widget.Toast.LENGTH_LONG).show();
+                  } catch (Exception e) {
+                      android.widget.Toast.makeText(this, "Could not save log: " + e,
+                          android.widget.Toast.LENGTH_LONG).show();
+                  }
+              }
+
+              private void launchGame(final String directory) {
+                  if (!logAsked && new java.io.File(getFilesDir(), "game.log").length() > 0) {
+                      new android.app.AlertDialog.Builder(this)
+                          .setTitle("MCPL menu")
+                          .setCancelable(false)
+                          .setPositiveButton("Play", new android.content.DialogInterface.OnClickListener() {
+                              public void onClick(android.content.DialogInterface d, int w) {
+                                  logAsked = true;
+                                  launchGame(directory);
+                              }
+                          })
+                          .setNegativeButton("Download log (ZIP)", new android.content.DialogInterface.OnClickListener() {
+                              public void onClick(android.content.DialogInterface d, int w) {
+                                  saveLogZip();
+                                  launchGame(directory);
+                              }
+                          })
+                          .show();
+                      return;
+                  }
+                  startGameNow(directory);
+              }
+
           """
-          s, n = re.subn(r"super\.onCreate\(\w+\);", lambda m: m.group(0) + code, s, count=1)
-          assert n == 1, "onCreate not found"
+          s, n = re.subn(r"private void launchGame\(([^)]*)\)", lambda m: "private void startGameNow(" + m.group(1) + ")", s, count=1)
+          assert n == 1, "launchGame not found"
+          i = s.index("private void startGameNow(")
+          s = s[:i] + menu.lstrip() + s[i:]
           open(f, "w", encoding="utf-8").write(s)
           EOF
           python3 addlog.py
