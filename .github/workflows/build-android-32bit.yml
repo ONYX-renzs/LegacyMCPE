@@ -53,6 +53,18 @@ jobs:
           "$ANDROID_NDK_ROOT/ndk-build" -C SDL2-2.32.8 -j4 NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk \
             APP_ABI=armeabi-v7a APP_PLATFORM=android-21 APP_STL=c++_shared
 
+      - name: Let Android record native crashes
+        run: |
+          python3 - <<'EOF'
+          import re
+          f = "targets/app/desktop/main.cpp"
+          s = open(f, encoding="utf-8").read()
+          s, n = re.subn(r"sa\.sa_handler = android_sig_handler;.*?sigaction\(SIGFPE, &sa, nullptr\);",
+                         "(void)sa;  // no custom handler in this test build", s, count=1, flags=re.S)
+          assert n == 1, "crash handler not found"
+          open(f, "w", encoding="utf-8").write(s)
+          EOF
+
       - name: Build libMinecraftClient.so (32-bit)
         run: |
           sed -e 's/aarch64-linux-android30/armv7a-linux-androideabi30/g' \
