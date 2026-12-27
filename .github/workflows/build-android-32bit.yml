@@ -138,6 +138,21 @@ jobs:
                       byte[] buf = new byte[8192];
                       for (int n; (n = in.read(buf)) > 0; ) zip.write(buf, 0, n);
                       in.close();
+                      if (android.os.Build.VERSION.SDK_INT >= 30) {
+                          android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                          int k = 0;
+                          for (android.app.ApplicationExitInfo info : am.getHistoricalProcessExitReasons(null, 0, 5)) {
+                              zip.putNextEntry(new java.util.zip.ZipEntry("exit" + k + ".txt"));
+                              zip.write(info.toString().getBytes("UTF-8"));
+                              java.io.InputStream trace = info.getTraceInputStream();
+                              if (trace != null) {
+                                  zip.putNextEntry(new java.util.zip.ZipEntry("trace" + k + ".bin"));
+                                  for (int n; (n = trace.read(buf)) > 0; ) zip.write(buf, 0, n);
+                                  trace.close();
+                              }
+                              k++;
+                          }
+                      }
                       zip.close();
                       android.widget.Toast.makeText(this, "Saved to Downloads: " + name,
                           android.widget.Toast.LENGTH_LONG).show();
