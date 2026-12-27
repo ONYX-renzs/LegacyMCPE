@@ -1,0 +1,109 @@
+name: Build Android APK (32-bit test)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout="30"
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y --no-install-recommends \
+            build-essential ninja-build zip aapt zipalign apksigner dalvik-exchange libgl-dev libglu1-mesa-dev libsdl2-dev
+          python3 -m pip install --break-system-packages meson
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26d
+
+      - name: Add NDK Toolchain to PATH
+        run: |
+          echo "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
+
+      - name: Validate Shaders & GPU Compatibility
+        run: |
+          python3 scripts/validate_shaders.py
+
+      - name: Build 32-bit SDL2
+        run: |
+          wget -q https://github.com/libsdl-org/SDL/releases/download/release-2.32.8/SDL2-2.32.8.tar.gz
+          tar xzf SDL2-2.32.8.tar.gz
+          "$ANDROID_NDK_ROOT/ndk-build" -C SDL2-2.32.8 -j4 NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk \
+            APP_ABI=armeabi-v7a APP_PLATFORM=android-21 APP_STL=c++_shared
+
+      - name: Build libMinecraftClient.so (32-bit)
+        run: |
+          sed -e 's/aarch64-linux-android30/armv7a-linux-androideabi30/g' \
+              -e "s/cpu_family = 'aarch64'/cpu_family = 'arm'/" \
+              -e "s/cpu = 'armv8-a'/cpu = 'armv7-a'/" \
+              scripts/android_arm64.ini > scripts/android_arm32.ini
+          meson subprojects download || true
+          find subprojects -name "SDL_steam_virtual_gamepad.h" -exec sed -i '1s/^/#pragma once\n/' {} + || true
+          python3 scripts/patch_sdl2_android.py
+          meson setup build_android --cross-file scripts/android_arm32.ini \
+            -Drenderer=gles -Dui_backend=java -Dbuildtype=release \
+            -Dsdl2:unity=off -Denable_mimalloc=disabled
+          ninja -C build_android targets/app/libMinecraftClient.so
+
+      - name: Collect 32-bit libraries
+        run: |
+          OUT=android-launcher/android/lib/armeabi-v7a
+          mkdir -p $OUT
+          cp build_android/targets/app/libMinecraftClient.so $OUT/
+          cp SDL2-2.32.8/libs/armeabi-v7a/libSDL2.so $OUT/
+          cp "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so" $OUT/
+          rm -rf android-launcher/android/lib/arm64-v8a
+
+      - name: Bundle Game Assets
+        run: |
+          python3 scripts/pack_game_assets.py MCPL-Data.zip
+          ls -lh MCPL-Data.zip
+
+      - name: Build Launcher APK
+        run: |
+          cd android-launcher
+          export PREFIX=/usr
+          sudo mkdir -p /usr/lib/android-sdk/platforms/android-30
+          wget -q https://dl.google.com/android/repository/platform-30_r03.zip -O /tmp/platform-30.zip
+          unzip -q /tmp/platform-30.zip -d /tmp/platform-30-extract
+          sudo mv /tmp/platform-30-extract/android-11/* /usr/lib/android-sdk/platforms/android-30/ || true
+          sudo mkdir -p /usr/share/java
+          sudo ln -sf /usr/lib/android-sdk/platforms/android-30/android.jar /usr/share/java/android.jar
+          which dx || sudo ln -sf /usr/lib/android-sdk/build-tools/debian/dx /usr/bin/dx || true
+          
+          python3 waf configure -T release --termux
+          python3 waf build
+          ls -lh build/android/mod-signed.apk
+          cp build/android/mod-signed.apk ../MCPL-Public.apk
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MCPL-32bit-test
+          path: |
+            MCPL-Public.apk
+            MCPL-Data.zip
+          retention-days: 14
+
