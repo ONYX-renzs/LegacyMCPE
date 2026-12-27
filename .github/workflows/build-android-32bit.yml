@@ -65,6 +65,17 @@ jobs:
           open(f, "w", encoding="utf-8").write(s)
           EOF
 
+      - name: Fix 32-bit achievement text crash
+        run: |
+          python3 - <<'EOF'
+          f = "targets/minecraft/stats/Achievement.cpp"
+          s = open(f, encoding="utf-8").read()
+          old = 'append(".desc"))'
+          assert old in s, "achievement text code not found"
+          s = s.replace(old, 'append(".desc"), "", "", "")')
+          open(f, "w", encoding="utf-8").write(s)
+          EOF
+
       - name: Build libMinecraftClient.so (32-bit)
         run: |
           sed -e 's/aarch64-linux-android30/armv7a-linux-androideabi30/g' \
