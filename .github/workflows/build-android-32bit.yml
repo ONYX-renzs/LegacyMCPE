@@ -76,10 +76,19 @@ jobs:
           cp "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so" $OUT/
           rm -rf android-launcher/android/lib/arm64-v8a
 
-      - name: Bundle Game Assets
+      - name: Translate app text to English
         run: |
-          python3 scripts/pack_game_assets.py MCPL-Data.zip
-          ls -lh MCPL-Data.zip
+          cat > translate.py <<'EOF'
+          import glob
+          pairs = [(' MB libres). Se requieren al menos 500 MB libres para instalar.', ' MB free). At least 500 MB free is needed to install.'), ('Se detectó MCPL-Data.zip en tu carpeta de Descargas', 'Found MCPL-Data.zip in your Downloads folder'), ('Se requieren los archivos de datos del juego', 'Game data files are required'), ('Instalar desde archivo local (Sin descarga)', 'Install from local file (no download)'), ('No se pudo abrir el explorador de archivos', 'Could not open the file manager'), ('No se pudo abrir el archivo seleccionado.', 'Could not open the selected file.'), ('Ruta donde residen los recursos del juego', 'Folder with the game files'), ('Instalando desde archivo seleccionado...', 'Installing from selected file...'), ('Error al extraer recursos integrados: ', 'Could not extract built-in files: '), ('Ruta restablecida a la predeterminada', 'Path reset to default'), ('Iniciando motor gráfico y recursos...', 'Starting graphics engine and files...'), (' al descargar recursos desde GitHub', ' while downloading files from GitHub'), ('No se pudo completar la operación.', 'The operation could not be completed.'), ('Descargando recursos oficiales...', 'Downloading game files...'), ('Error al instalar desde archivo: ', 'Could not install from file: '), ('Instalando recursos integrados...', 'Installing built-in files...'), ('Instalando recursos del juego...', 'Installing game files...'), ('Error al extraer archivo local: ', 'Could not extract local file: '), ('Espacio insuficiente en disco (', 'Not enough disk space ('), ('Configuración de Almacenamiento', 'Storage Settings'), ('Conectando con el servidor...', 'Connecting to server...'), (' MB libres en almacenamiento', ' MB free in storage'), ('Descargar Recursos Oficiales', 'Download Game Files'), ('Cargando motor del juego...', 'Loading game engine...'), ('Error durante la descarga: ', 'Download error: '), ('Extrayendo archivo local...', 'Extracting local file...'), ('Tamaño estimado del paquete', 'Estimated package size'), ('Error al instalar recursos', 'Could not install files'), ('Selecciona MCPL-Data.zip', 'Select MCPL-Data.zip'), ('Iniciando MCPL-Public...', 'Starting MCPL-Public...'), ('¡Instalación completada!', 'Installation complete!'), ('Preparando extracción...', 'Preparing extraction...'), ('Iniciando extracción...', 'Starting extraction...'), (' MB) en almacenamiento', ' MB) in storage'), ('Archivos instalados: ', 'Files installed: '), ('Directorio del juego', 'Game folder'), ('Instalar ZIP manual', 'Install ZIP manually'), ('Tamaño del paquete', 'Package size'), ('Iniciando juego...', 'Starting game...'), ('Gestor de Recursos', 'File Manager'), ('Modo Desarrollador', 'Developer Mode'), ('Descomprimiendo', 'Unzipping'), ('Volver al menú', 'Back to menu'), ('Conectando...', 'Connecting...'), ('Espacio libre', 'Free space'), ('Iniciar Juego', 'Start Game'), ('Se detectó ', 'Found '), ('Restablecer', 'Reset'), ('Reintentar', 'Retry'), ('Volver', 'Back')]
+          base = "android-launcher/android/"
+          for f in glob.glob(base + "src/com/minecraft/console/*.java") + glob.glob(base + "res/layout/*.xml"):
+              s = open(f, encoding="utf-8").read()
+              for es, en in pairs:
+                  s = s.replace(es, en)
+              open(f, "w", encoding="utf-8").write(s)
+          EOF
+          python3 translate.py
 
       - name: Build Launcher APK
         run: |
@@ -101,9 +110,7 @@ jobs:
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: MCPL-32bit-test
-          path: |
-            MCPL-Public.apk
-            MCPL-Data.zip
+          name: MCPL-32bit-apk
+          path: MCPL-Public.apk
           retention-days: 14
 
